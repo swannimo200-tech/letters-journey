@@ -290,6 +290,7 @@ body{
 .item .badge{position:absolute; bottom:-8%; left:50%; transform:translateX(-50%); width:40%; aspect-ratio:1; border-radius:50%;
   background:#fff; box-shadow:0 0 0 2px rgba(255,255,255,.9), 0 4px 10px rgba(30,68,80,.22); display:grid; place-items:center;
   font-family:'Baloo Bhaijaan 2',serif; font-weight:800; font-size:clamp(.85rem,3.2vmin,1.35rem); color:var(--ink); line-height:1;}
+.item .badge.ar{font-family:'Naskh Card',serif; font-weight:700; width:52%; font-size:clamp(1rem,4vmin,1.6rem); line-height:1.1; padding-bottom:.1em;}
 .item .sway{width:100%; height:100%; display:grid; place-items:center; animation:sway 3.4s ease-in-out infinite alternate;}
 @keyframes sway{from{transform:translateX(-4%) rotate(-3deg);} to{transform:translateX(4%) rotate(3deg);}}
 .item.fall{animation:fall var(--dur,6.5s) linear forwards;}
@@ -1287,12 +1288,53 @@ const SPRITES = {
       this.need=this.cfg.need||5;
       this.lang=letter.lang;
       this.onScore=opts.onScore||function(){};
+      this.onTarget=opts.onTarget||function(){};
       this.onWin=opts.onWin||function(){};
       this.timer=null;
       this.stopped=true;
       this.score=0;
       this.spot=0;
       this.spawnCount=0;
+      this.cards=(this.lang==='ar'&&letter.cards&&letter.cards.length)?letter.cards:null;
+      this.target=null;
+    }
+
+    layout(){
+      const w=this.scene.clientWidth||600;
+      const h=this.scene.clientHeight||600;
+      const landscape=w>h;
+      this.cols=2;
+      this.rows=landscape?2:3;
+      this.stillCount=this.cols*this.rows;
+      const cellH=(h*0.80)/this.rows;
+      const cellW=(w*0.94)/this.cols;
+      const sz=Math.round(Math.max(56,Math.min(landscape?176:150,cellW-14,cellH-10)));
+      this.sz=sz;
+      this.scene.style.setProperty('--isz',sz+'px');
+      /* نجهّز خانات الشبكة مرة واحدة، ونستخدمها في كل مرة نزرع فيها تفاحة */
+      const cells=[];
+      for(let r=0;r<this.rows;r++){
+        for(let c=0;c<this.cols;c++){
+          const x=Math.max(4, Math.min(w-sz-4, (w*0.03)+c*cellW+(cellW-sz)/2));
+          const y=Math.max(4, Math.min(h-sz*1.14-4, (h*0.02)+r*cellH+(cellH-sz)/2));
+          cells.push({x:x,y:y});
+        }
+      }
+      this.cells=cells;
+    }
+
+    /* إعادة توزيع العناصر الموجودة لو الشاشة اتغيّرت (دوران/تغيير مقاس) */
+    reposition(){
+      if(!this.cells||!this.cells.length) return;
+      const kids=this.itemsEl.children;
+      for(let i=0;i<kids.length;i++){
+        const el=kids[i];
+        const idx=parseInt(el.dataset.cell,10);
+        if(isNaN(idx)) continue;
+        const c=this.cells[idx%this.cells.length];
+        el.style.left=c.x+'px';
+        el.style.top=c.y+'px';
+      }
     }
 
     start(){
@@ -1302,23 +1344,49 @@ const SPRITES = {
       this.spot=0;
       this.spawnCount=0;
       this.itemsEl.innerHTML='';
-      const w=this.scene.clientWidth||600;
-      const h=this.scene.clientHeight||600;
-      const landscape=w>h;
-      this.cols=landscape?2:2;
-      this.rows=landscape?2:3;
-      this.stillCount=this.cols*this.rows;
-      const cellH=(h*0.80)/this.rows;
-      const cellW=(w*0.94)/this.cols;
-      this.scene.style.setProperty('--isz',Math.round(Math.max(64,Math.min(150,cellW-14,cellH-10)))+'px');
-      this.onScore(0,this.need);
       const self=this;
-      if(this.cfg.mode==='still'){
-        for(let i=0;i<this.stillCount;i++) this.spawnStill();
-      }else{
-        this.spawnFall();
-        setTimeout(function(){ if(!self.stopped) self.spawnFall(); },420);
-        this.timer=setInterval(function(){ if(!self.stopped) self.spawnFall(); },860);
+      this.gen=(this.gen||0)+1;
+      const myGen=this.gen;
+      const begin=function(){
+        if(self.stopped||self.gen!==myGen) return;
+        self.layout();
+        self.itemsEl.innerHTML='';
+        self.pickTarget();
+        self.order=self.shuffledCells();
+        self.onScore(0,self.need);
+        if(self.cfg.mode==='still'){
+          for(let i=0;i<self.stillCount;i++) self.spawnStill();
+        }else{
+          self.spawnFall();
+          setTimeout(function(){ if(!self.stopped) self.spawnFall(); },420);
+          self.timer=setInterval(function(){ if(!self.stopped) self.spawnFall(); },860);
+        }
+      };
+      /* ننتظر ما يستقر التخطيط (شاشة/دوران) قبل ما نحسب الأحجام.
+         ولو الإطار مش جاي (تاب في الخلفية/انتقال بطيء) نبدأ بعد مهلة قصيرة. */
+      let begun=false;
+      const go=function(){ if(begun) return; begun=true; begin(); };
+      requestAnimationFrame(function(){ requestAnimationFrame(go); });
+      setTimeout(go,140);
+      if(!this.boundResize){
+        this.boundResize=true;
+        const relayout=function(){
+          if(self.stopped) return;
+          const before=self.cols+'x'+self.rows;
+          const hadRound=!!self.order;
+          self.layout();
+          if(!hadRound) return;
+          if(self.cfg.mode!=='still') return;
+          if(before!==self.cols+'x'+self.rows){ self.newRound(); }
+          else { self.reposition(); }
+        };
+        window.addEventListener('resize',relayout);
+        window.addEventListener('orientationchange',function(){ setTimeout(relayout,180); });
+        if(window.ResizeObserver){
+          try{ this.ro=new ResizeObserver(relayout); this.ro.observe(this.scene); }catch(e){}
+        }
+        /* الشاشة ساعات بتاخد لحظة لحد ما الطول النهائي يستقر (شريط المتصفح/الدوران) */
+        setTimeout(relayout,500);
       }
     }
 
@@ -1327,15 +1395,56 @@ const SPRITES = {
       if(this.timer){ clearInterval(this.timer); this.timer=null; }
     }
 
+    pickTarget(){
+      if(!this.cards) return;
+      const pool=this.cards.filter(function(c){ return c.t!==(this.target&&this.target.t); },this);
+      const c=(pool.length?pool:this.cards)[Math.floor(Math.random()*(pool.length?pool.length:this.cards.length))];
+      this.target=c;
+      if(this.onTarget) this.onTarget(c.t);
+    }
+
+    shuffledCells(){
+      const n=(this.cols||2)*(this.rows||3);
+      const a=[];
+      for(let i=0;i<n;i++) a.push(i);
+      for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); const t=a[i]; a[i]=a[j]; a[j]=t; }
+      return a;
+    }
+
+    newRound(){
+      if(this.stopped) return;
+      this.itemsEl.innerHTML='';
+      this.spot=0;
+      this.order=this.shuffledCells();
+      this.pickTarget();
+      for(let i=0;i<this.stillCount;i++) this.spawnStill();
+    }
+
     makeItem(correct){
       const self=this;
       const el=document.createElement('div');
       el.className='item';
       const wrong=this.cfg.wrong&&this.cfg.wrong.length?this.cfg.wrong:['#'];
-      const ch=correct?this.letter.char:wrong[Math.floor(Math.random()*wrong.length)];
+      let ch, ar=(this.lang==='ar');
+      if(this.cards&&this.target){
+        if(correct){ ch=this.target.t; }
+        else if(Math.random()<0.78){
+          const others=this.cards.filter(function(c){ return c.t!==self.target.t; });
+          ch=(others[Math.floor(Math.random()*others.length)]||this.target).t;
+        }else{
+          ch=wrong[Math.floor(Math.random()*wrong.length)];
+        }
+      }else{
+        ch=correct?this.letter.char:wrong[Math.floor(Math.random()*wrong.length)];
+      }
+      let svg=SPRITES[this.cfg.item]||SPRITES.apple;
+      if(this.cfg.item==='apple'){
+        const pal=['#e8453c','#5fb832','#f2c230','#e8558f'];
+        svg=svg.replace('#e8453c',pal[Math.floor(Math.random()*pal.length)]);
+      }
       el.dataset.correct=correct?'1':'0';
-      el.innerHTML='<div class="sway">'+(SPRITES[this.cfg.item]||SPRITES.apple)+'</div>'
-        +'<div class="badge">'+ch+'</div>';
+      el.innerHTML='<div class="sway">'+svg+'</div>'
+        +'<div class="badge'+(ar?' ar':'')+'">'+ch+'</div>';
       el.addEventListener('pointerdown',function(ev){
         ev.preventDefault();
         self.tap(el);
@@ -1360,21 +1469,19 @@ const SPRITES = {
 
     spawnStill(){
       if(this.stopped) return;
-      const correct=Math.random()<0.6;
+      /* أول عنصر في كل دور صح، عشان الطفل يلاقي حلّ مهما اتلخبطت الاختيارات */
+      const correct=(this.spot===0)?true:Math.random()<0.42;
       const el=this.makeItem(correct);
-      const idx=this.spot++;
+      const idx=(this.order&&this.order.length)?this.order[this.spot%this.order.length]:this.spot;
+      this.spot++;
       el.classList.add('still');
-      /* grid placement: whole item (and its badge) stays inside the scene, basket zone kept clear */
-      const sz=parseFloat(getComputedStyle(this.scene).getPropertyValue('--isz'))||80;
-      const W=this.scene.clientWidth, H=this.scene.clientHeight;
-      const cols=this.cols||2, rows=this.rows||3;
-      const cellW=(W*0.94)/cols, cellH=(H*0.80)/rows;
-      const col=idx%cols, row=Math.floor(idx/cols);
-      const jx=(Math.random()*8-4), jy=(Math.random()*8-4);
-      const x=Math.max(4, Math.min(W-sz-4, (W*0.03)+col*cellW+(cellW-sz)/2+jx));
-      const y=Math.max(4, Math.min(H-sz*1.12-4, (H*0.02)+row*cellH+(cellH-sz)/2+jy));
-      el.style.left=x+'px';
-      el.style.top=y+'px';
+      /* المكان من شبكة جاهزة اتقاست بعد ما الشاشة استقرّت */
+      if(!this.cells||!this.cells.length) this.layout();
+      const c=this.cells[idx%this.cells.length];
+      el.dataset.cell=String(idx);
+      const jx=(Math.random()*6-3), jy=(Math.random()*6-3);
+      el.style.left=Math.round(c.x+jx)+'px';
+      el.style.top=Math.round(c.y+jy)+'px';
       el.style.animationDelay=(Math.random()*1.6).toFixed(2)+'s';
       this.itemsEl.appendChild(el);
     }
@@ -1396,10 +1503,11 @@ const SPRITES = {
           el.style.setProperty('--ty',Math.round(by)+'px');
         }catch(e){}
         el.classList.add('ok');
-        AudioBox.play('g-'+this.lang+'-praise');
+        const said=(this.cards&&this.target&&this.target.a)?this.target.a:'g-'+this.lang+'-praise';
+        AudioBox.play(said).then(function(){ AudioBox.play('g-'+self.lang+'-praise'); });
         setTimeout(function(){ if(el.parentNode) el.remove(); },720);
         if(this.score>=this.need){ this.win(); return; }
-        if(this.cfg.mode==='still'){ setTimeout(function(){ self.spawnStill(); },700); }
+        if(this.cfg.mode==='still'){ setTimeout(function(){ self.newRound(); },900); }
       }else{
         el.classList.remove('no');
         void el.offsetWidth;
@@ -1441,6 +1549,7 @@ const STR = {
     storyReplay:'اسمعي تاني',
     next:'التالي',
     gameTarget:ch=>'دوّري على حرف '+ch,
+    gameTargetH:h=>'دوّري على «'+h+'»',
     winTitle:'برافو!',
     winBtn:'يلا نكمّل',
     songPlay:'اسمعي الأغنية',
@@ -1669,6 +1778,7 @@ function openGame(letter, back){
   if(itemGame) itemGame.stop();
   itemGame = new ItemGame($('#game-scene'), $('#game-items'), letter, {
     onScore:function(s,need){ $('#game-score').textContent = s+' / '+need; },
+    onTarget:function(h){ if(t.gameTargetH) $('#game-target').textContent = t.gameTargetH(h); },
     onWin:function(){ $('#game-win').hidden = false; }
   });
   $('#game-win-btn').onclick = function(){ openSong(letter); };
