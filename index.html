@@ -1351,6 +1351,7 @@ const SPRITES = {
         if(self.stopped||self.gen!==myGen) return;
         self.layout();
         self.itemsEl.innerHTML='';
+        self.pal=[];
         self.pickTarget();
         self.order=self.shuffledCells();
         self.onScore(0,self.need);
@@ -1415,6 +1416,7 @@ const SPRITES = {
       if(this.stopped) return;
       this.itemsEl.innerHTML='';
       this.spot=0;
+      this.pal=[];
       this.order=this.shuffledCells();
       this.pickTarget();
       for(let i=0;i<this.stillCount;i++) this.spawnStill();
@@ -1439,8 +1441,12 @@ const SPRITES = {
       }
       let svg=SPRITES[this.cfg.item]||SPRITES.apple;
       if(this.cfg.item==='apple'){
-        const pal=['#e8453c','#5fb832','#f2c230','#e8558f'];
-        svg=svg.replace('#e8453c',pal[Math.floor(Math.random()*pal.length)]);
+        /* كل تفاحة بلون مختلف: بنخلط الألوان مرة ونستخدم كل لون مرة قبل ما نعيده */
+        if(!this.pal||!this.pal.length){
+          this.pal=['#e8453c','#5fb832','#f2c230','#e8558f'];
+          for(let i=this.pal.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); const t=this.pal[i]; this.pal[i]=this.pal[j]; this.pal[j]=t; }
+        }
+        svg=svg.replace('#e8453c',this.pal.pop());
       }
       el.dataset.correct=correct?'1':'0';
       el.innerHTML='<div class="sway">'+svg+'</div>'
